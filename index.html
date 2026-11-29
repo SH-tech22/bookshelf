@@ -121,6 +121,14 @@
   <button class="big" id="btnExport">⬇️ バックアップを保存<small>JSONファイル（表紙写真も含む）</small></button>
   <label class="big">⬆️ バックアップから復元<small>同じ本は上書き、ほかは追加</small><input id="importInput" type="file" accept="application/json,.json" hidden></label>
   <p class="hint" id="storageInfo"></p>
+  <details id="keySection" class="keys">
+    <summary>🔑 外国の本の検索（APIキー）</summary>
+    <p class="hint">韓国や海外の本の情報を取るためのキーです。キーはこのiPhoneの中だけに保存され、GitHubには載りません。</p>
+    <label>Kakao REST APIキー<small>（韓国の本）</small><input id="keyKakao" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Google Books APIキー<small>（韓国・英語など海外の本）</small><input id="keyGoogle" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <button class="primary" id="btnKeySave" style="width:100%">保存して接続テスト</button>
+    <p class="hint" id="keyResult"></p>
+  </details>
   <button class="plain" data-close>閉じる</button>
 </dialog>
 

@@ -260,3 +260,8 @@ dialog.full[open] {
 .cam-help { font-size: 14px; line-height: 1.7; }
 .cam-help ol { padding-left: 1.3em; margin: 8px 0; }
 .cam-help li { margin-bottom: 6px; }
+
+.keys { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
+.keys summary { cursor: pointer; font-size: 15px; }
+.keys label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0; }
+.keys input { display: block; width: 100%; margin-top: 3px; padding: 9px 11px; font-size: 16px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }

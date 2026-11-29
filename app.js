@@ -79,6 +79,15 @@ function toIsbn13(raw) {
   return null;
 }
 const isJapanese = i13 => /^9784/.test(i13);
+const isKorean = i13 => /^97889|^97911/.test(i13);
+const hasHangul = s => /[\uac00-\ud7a3]/.test(s);
+
+// APIキー（この端末の中だけに保存。GitHubには載らない）
+const keys = {
+  get google() { return (localGet('googleKey') || '').trim(); },
+  get kakao() { return (localGet('kakaoKey') || '').trim(); },
+};
+function quotaError(r) { return Object.assign(new Error('quota'), { quota: true, status: r.status }); }
 
 /* ================= genre guessing ================= */
 function genreFromCcode(c) { // Cコード 4桁（例 0193）
@@ -239,15 +248,55 @@ function gbToBook(v) {
     cover: img,
   };
 }
+async function googleFetch(params) {
+  const qs = new URLSearchParams(params);
+  if (keys.google) qs.set('key', keys.google);
+  let r;
+  try { r = await fetchT(`https://www.googleapis.com/books/v1/volumes?${qs}`); }
+  catch (e) { if (/HTTP (429|403)/.test(e.message)) throw quotaError({ status: e.message }); throw e; }
+  return r.json();
+}
 async function fromGoogle(i13) {
-  const r = await fetchT(`https://www.googleapis.com/books/v1/volumes?q=isbn:${i13}`);
-  const j = await r.json();
+  const j = await googleFetch({ q: `isbn:${i13}` });
   return j.items?.[0] ? gbToBook(j.items[0]) : null;
 }
 async function googleSearch(q) {
-  const r = await fetchT(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=10`);
-  const j = await r.json();
+  const j = await googleFetch({ q, maxResults: '10' });
   return (j.items || []).map(gbToBook).filter(b => b.title);
+}
+
+/* Kakao 책 검색（韓国の本に強い。REST APIキーが必要） */
+function kakaoToBook(d) {
+  const i13 = String(d.isbn || '').split(/\s+/).map(toIsbn13).find(Boolean) || '';
+  const authors = (d.authors || []).filter(Boolean);
+  const thumb = String(d.thumbnail || '').replace(/^http:/, 'https:');
+  const m = thumb.match(/[?&]fname=([^&]+)/);
+  const big = m ? decodeURIComponent(m[1]).replace(/^http:/, 'https:') : '';
+  return {
+    isbn: i13,
+    title: d.title || '',
+    author: authors[0] || '', coauthors: authors.slice(1), translators: (d.translators || []).filter(Boolean),
+    publisher: d.publisher || '',
+    year: (String(d.datetime || '').match(/\d{4}/) || [''])[0],
+    genre: '',
+    cover: big || thumb, coverAlt: big ? thumb : '',
+  };
+}
+async function kakaoFetch(params) {
+  if (!keys.kakao) return null;
+  let r;
+  try {
+    r = await fetchT(`https://dapi.kakao.com/v3/search/book?${new URLSearchParams(params)}`, 9000, { headers: { Authorization: `KakaoAK ${keys.kakao}` } });
+  } catch (e) { if (/HTTP (401|403|429)/.test(e.message)) throw quotaError({ status: e.message }); throw e; }
+  return r.json();
+}
+async function fromKakao(i13) {
+  const j = await kakaoFetch({ target: 'isbn', query: i13 });
+  return j?.documents?.[0] ? kakaoToBook(j.documents[0]) : null;
+}
+async function kakaoSearch(q) {
+  const j = await kakaoFetch({ query: q, size: '10' });
+  return (j?.documents || []).map(kakaoToBook).filter(b => b.title);
 }
 
 async function fromOpenLibrary(i13) {
@@ -279,12 +328,15 @@ function imageOk(url, ms = 6000) {
 
 // 複数のデータ元に同時に問い合わせて、優先度順に空欄を埋めていく
 async function lookupIsbn(i13) {
-  const order = isJapanese(i13)
-    ? [fromOpenBD, fromNDL, fromGoogle, fromOpenLibrary]
-    : [fromGoogle, fromOpenLibrary, fromNDL, fromOpenBD];
+  const order = isJapanese(i13) ? [fromOpenBD, fromNDL, fromGoogle, fromOpenLibrary]
+    : isKorean(i13) ? [fromKakao, fromGoogle, fromOpenLibrary, fromNDL]
+    : [fromGoogle, fromOpenLibrary, fromKakao, fromNDL, fromOpenBD];
   const results = await Promise.allSettled(order.map(f => f(i13)));
   const found = results.map(r => (r.status === 'fulfilled' ? r.value : null)).filter(Boolean);
-  if (!found.length) return { book: null, errors: results.filter(r => r.status === 'rejected').length };
+  const rejected = results.filter(r => r.status === 'rejected');
+  if (!found.length) {
+    return { book: null, offline: rejected.length === results.length, quota: rejected.some(r => r.reason?.quota) };
+  }
   const b = { isbn: i13, title: '', author: '', coauthors: [], translators: [], publisher: '', year: '', genre: '', cover: '' };
   for (const f of found) {
     for (const k of ['title', 'author', 'publisher', 'year', 'genre']) if (!b[k] && f[k]) b[k] = f[k];
@@ -293,7 +345,7 @@ async function lookupIsbn(i13) {
   }
   // 書影：確実なものから順に試す
   const covers = uniq([
-    ...found.filter(f => f.cover && !f._coverMaybe).map(f => f.cover),
+    ...found.filter(f => f.cover && !f._coverMaybe).flatMap(f => [f.cover, f.coverAlt]),
     `https://ndlsearch.ndl.go.jp/thumbnail/${i13}.jpg`,
     `https://covers.openlibrary.org/b/isbn/${i13}-L.jpg?default=false`,
   ]);
@@ -302,7 +354,7 @@ async function lookupIsbn(i13) {
 }
 
 async function searchByTitle(q) {
-  const tasks = [ndlSearch({ any: q }, 10), googleSearch(q)];
+  const tasks = hasHangul(q) ? [kakaoSearch(q), googleSearch(q)] : [ndlSearch({ any: q }, 10), googleSearch(q), kakaoSearch(q)];
   const res = await Promise.allSettled(tasks);
   const out = []; const seen = new Set();
   for (const r of res) {
@@ -583,6 +635,7 @@ $('#coverInput').onchange = async e => {
 };
 $('#btnCoverClear').onclick = () => { editing.book.coverData = ''; editing.book.cover = ''; renderEditCover(); };
 $('#editNotice').addEventListener('click', e => {
+  if (e.target.closest('[data-open-keys]')) { closeDlg('#dlgEdit'); openMenu(true); return; }
   const btn = e.target.closest('[data-show]');
   if (btn) { closeDlg('#dlgEdit'); showDetail(btn.dataset.show); }
 });
@@ -631,7 +684,7 @@ async function handleIsbn(i13) {
     return;
   }
   toast('書籍情報を検索中…', 15000);
-  const { book, errors } = await lookupIsbn(i13);
+  const { book, offline, quota } = await lookupIsbn(i13);
   $('#toast').hidden = true;
   closeDlg('#dlgAdd'); closeDlg('#dlgInput');
   if (book) {
@@ -641,7 +694,10 @@ async function handleIsbn(i13) {
       : '🆕 <b>まだ持っていない本です。</b>内容を確認して登録してください。';
     openEditor({ ...book, source: 'isbn' }, { notice, warn: !!dup });
   } else {
-    const why = errors >= 4 ? '書籍データベースに接続できませんでした。電波の良い所で再度お試しください。' : `ISBN ${i13} の情報はデータベースに見つかりませんでした。`;
+    let why = offline ? '書籍データベースに接続できませんでした。電波の良い所で再度お試しください。' : `ISBN ${i13} の情報はデータベースに見つかりませんでした。`;
+    const needKey = !isJapanese(i13) && (isKorean(i13) ? !keys.kakao : !keys.google);
+    if (quota) why += '<br>（Googleブックスの無料利用枠が混み合っています）';
+    if (needKey) why += `<br>${isKorean(i13) ? '韓国の本は<b>Kakao</b>' : '外国の本は<b>Google</b>'}のAPIキーを設定すると見つかりやすくなります。<br><button type="button" class="plain small-btn" data-open-keys>APIキーを設定する</button>`;
     openEditor({ isbn: i13 }, { mode: 'manual', notice: `🔎 ${why}<br>手動で入力して登録することもできます。`, warn: true });
   }
 }
@@ -887,13 +943,34 @@ $('#suggest').addEventListener('click', e => {
 });
 
 /* ---------- settings / backup ---------- */
-$('#btnMenu').onclick = async () => {
+$('#btnMenu').onclick = () => openMenu(false);
+async function openMenu(focusKeys) {
+  $('#keyKakao').value = keys.kakao;
+  $('#keyGoogle').value = keys.google;
+  $('#keyResult').textContent = '';
   openDlg('#dlgMenu');
+  if (focusKeys) { $('#keySection').open = true; setTimeout(() => $('#keySection').scrollIntoView({ block: 'start' }), 50); }
   let info = `登録数：${books.length}冊`;
   try {
     if (navigator.storage?.persisted) info += (await navigator.storage.persisted()) ? '／データ保護：有効' : '／データ保護：未設定（ホーム画面に追加すると消えにくくなります）';
   } catch { /* ignore */ }
   $('#storageInfo').textContent = info;
+}
+$('#btnKeySave').onclick = async () => {
+  localSet('kakaoKey', $('#keyKakao').value.trim());
+  localSet('googleKey', $('#keyGoogle').value.trim());
+  const out = $('#keyResult');
+  out.textContent = '保存しました。接続を確認中…';
+  const lines = [];
+  if (keys.kakao) {
+    try { lines.push((await fromKakao('9788936434120')) ? '✅ Kakao：OK' : '⚠️ Kakao：つながりましたが結果が空でした'); }
+    catch (e) { lines.push(e.quota ? '❌ Kakao：キーが正しくないか、まだ有効になっていません' : '❌ Kakao：接続できませんでした'); }
+  }
+  if (keys.google) {
+    try { lines.push((await fromGoogle('9788936434120')) ? '✅ Google：OK' : '⚠️ Google：つながりましたが結果が空でした'); }
+    catch (e) { lines.push(e.quota ? '❌ Google：キーが正しくないか、Books APIが有効になっていません' : '❌ Google：接続できませんでした'); }
+  }
+  out.textContent = lines.length ? lines.join('　') : '保存しました（キーは未設定です）';
 };
 $('#btnExport').onclick = () => {
   const data = JSON.stringify({ app: 'bookshelf', version: 1, exportedAt: new Date().toISOString(), books }, null, 1);

@@ -1,5 +1,5 @@
 // オフラインでも本棚を開けるようにするService Worker
-const APP = 'app-v2';
+const APP = 'app-v3';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-180.png',
   'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js'];
 

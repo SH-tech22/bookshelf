@@ -28,10 +28,9 @@
   <div class="tools">
     <div id="chips" class="chips"></div>
     <select id="perRow" aria-label="1段の冊数">
-      <option value="0">折り返し</option>
-      <option value="10">1段10冊</option>
+      <option value="15">1段15冊</option>
       <option value="20">1段20冊</option>
-      <option value="30">1段30冊</option>
+      <option value="0">大きく表示</option>
     </select>
     <select id="sort" aria-label="並び順">
       <option value="new">新しい順</option>
@@ -124,6 +123,16 @@
 <dialog id="dlgMenu" class="sheet">
   <h2>設定・バックアップ</h2>
   <p class="hint">データはこの端末のブラウザ内に保存されています。機種変更やもしもの時のために、ときどきバックアップしてください。</p>
+  <details id="syncSection" class="keys" open>
+    <summary>☁️ GitHubに自動保存</summary>
+    <p class="hint" id="syncStatus"></p>
+    <p class="hint">本を登録・編集するたびに、GitHubの<b>非公開リポジトリ</b>へ自動で保存します。iPhoneのデータが消えても、ここから復元できます。トークンはこのiPhoneの中だけに保存されます。</p>
+    <label>リポジトリ<small>（例：SH-tech22/bookshelf-data）</small><input id="syncRepo" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="SH-tech22/bookshelf-data"></label>
+    <label>アクセストークン<input id="syncToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_..."></label>
+    <button class="primary" id="btnSyncSave" style="width:100%">保存して接続テスト</button>
+    <div class="row"><button class="plain" id="btnSyncNow">今すぐ保存</button><button class="plain" id="btnSyncRestore">GitHubから復元</button></div>
+    <p class="hint" id="syncResult"></p>
+  </details>
   <button class="big" id="btnExport">⬇️ バックアップを保存<small>JSONファイル（表紙写真も含む）</small></button>
   <label class="big">⬆️ バックアップから復元<small>同じ本は上書き、ほかは追加</small><input id="importInput" type="file" accept="application/json,.json" hidden></label>
   <button class="big" id="btnCoverBatch">🖼 表紙がない本の表紙を探す<small>ISBNのある本だけ。冊数が多いと数分かかります</small></button>

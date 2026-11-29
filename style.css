@@ -266,17 +266,13 @@ dialog.full[open] {
 .keys label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0; }
 .keys input { display: block; width: 100%; margin-top: 3px; padding: 9px 11px; font-size: 16px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
 
-/* 1段の冊数を固定したとき：段ごとに横スクロール */
-.shelf.rows { display: block; padding: 0; background: var(--wall); }
-.shelf-row {
-  display: flex; flex-wrap: nowrap; align-items: flex-end;
-  height: var(--row); padding: 0 12px;
-  overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none;
-  background: linear-gradient(to bottom, transparent calc(var(--row) - 14px), var(--wood) calc(var(--row) - 14px), var(--wood) calc(var(--row) - 4px), var(--wood-dark) calc(var(--row) - 4px)) local;
-}
-.shelf-row::-webkit-scrollbar { display: none; }
-.shelf-row .slot { flex: none; }
-.shelf-row::after { content: ""; flex: none; width: 12px; }
+/* 1段に15〜20冊を画面幅ぴったりに収める */
+.shelf.fit { --row: 168px; padding: 0 12px; }
+.shelf.fit .slot { flex: 0 0 calc(100% / var(--per)); justify-content: center; }
+.shelf.fit .spine { width: calc(100% - 1px); margin-right: 0; border-radius: 2px 2px 1px 1px; }
+.shelf.fit .spine::before, .shelf.fit .spine::after { left: 2px; right: 2px; height: 1px; }
+.shelf.fit .spine .t { top: 7px; bottom: 7px; font-size: var(--fs, 11px); letter-spacing: 0; font-weight: 600; }
+.shelf.fit .spine:hover { transform: translateY(-3px); }
 form select.genre-select { display: block; width: 100%; margin-top: 3px; padding: 9px 11px; font-size: 16px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
 .diag { white-space: pre-line; }
 .tools { flex-wrap: wrap; }

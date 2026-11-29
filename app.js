@@ -11,7 +11,8 @@ const GENRES = [
   'デザイン', '海外デザイン', '［韓国］デザイン',
   '写真集', '画集', 'ファッション', 'ライフスタイル',
   '雑誌', '［韓国］雑誌', '海外雑誌',
-  '映画論', 'マンガ', 'ZINE', '映画パンフレット',
+  '映画論', '言語論', '翻訳論', 'ジャーナリズム', '人文',
+  'マンガ', 'ZINE', '映画パンフレット',
 ];
 
 /* ================= storage (IndexedDB) ================= */
@@ -37,13 +38,13 @@ const DB = (() => {
   }
   return {
     all: () => tx('readonly', s => s.getAll()),
-    put: b => tx('readwrite', s => s.put(b)),
-    del: id => tx('readwrite', s => s.delete(id)),
+    put: async b => { const r = await tx('readwrite', s => s.put(b)); scheduleSync(); return r; },
+    del: async id => { const r = await tx('readwrite', s => s.delete(id)); scheduleSync(); return r; },
   };
 })();
 
 let books = [];
-const state = { q: '', genre: '', sort: localGet('sort') || 'new', perRow: localGet('perRow') || '0' };
+const state = { q: '', genre: '', sort: localGet('sort') || 'new', perRow: ['0', '15', '20'].includes(localGet('perRow')) ? localGet('perRow') : '15' };
 
 function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
@@ -108,7 +109,8 @@ const REGIONAL = {
   design: ['デザイン', '海外デザイン', '［韓国］デザイン'],
   magazine: ['雑誌', '海外雑誌', '［韓国］雑誌'],
 };
-const FIXED = { photo: '写真集', art: '画集', fashion: 'ファッション', lifestyle: 'ライフスタイル', film: '映画論', manga: 'マンガ' };
+const FIXED = { photo: '写真集', art: '画集', fashion: 'ファッション', lifestyle: 'ライフスタイル', film: '映画論', manga: 'マンガ',
+  language: '言語論', translation: '翻訳論', journalism: 'ジャーナリズム', humanities: '人文' };
 
 // Cコード 4桁（例 0193）→ {kind, foreign}
 function kindFromCcode(c) {
@@ -122,6 +124,8 @@ function kindFromCcode(c) {
   };
   if (map[cat]) return map[cat];
   if (form === '4') return { kind: 'magazine' }; // ムック
+  if (cat[0] === '8') return { kind: 'language' };
+  if (cat[0] === '1' || /^2[0-3]/.test(cat)) return { kind: 'humanities' };
   return null;
 }
 // NDC（日本十進分類）→ {kind, foreign, korean}
@@ -135,6 +139,10 @@ function kindFromNdc(n) {
   if (/^593|^589\.2/.test(s)) return { kind: 'fashion' };
   if (/^59/.test(s)) return { kind: 'lifestyle' };
   if (/^778/.test(s)) return { kind: 'film' };
+  if (/^801\.7/.test(s)) return { kind: 'translation' };
+  if (/^070|^699/.test(s)) return { kind: 'journalism' };
+  if (/^8/.test(s)) return { kind: 'language' };
+  if (/^1|^2[0-8]/.test(s)) return { kind: 'humanities' };
   const lit = s.match(/^9(\d)(\d)(?:\.(\d))?/);
   if (lit) {
     const korean = lit[1] === '2' && lit[2] === '9' && lit[3] === '1'; // 929.1 朝鮮文学
@@ -159,6 +167,10 @@ function kindFromEnglish(cats) {
   if (/painting|drawing|\bart\b|art \//.test(c)) return { kind: 'art' };
   if (/cook|house|home|garden|lifestyle|crafts/.test(c)) return { kind: 'lifestyle' };
   if (/periodical|magazine/.test(c)) return { kind: 'magazine' };
+  if (/translat/.test(c)) return { kind: 'translation' };
+  if (/journalism|mass media/.test(c)) return { kind: 'journalism' };
+  if (/language arts|linguistic|foreign language/.test(c)) return { kind: 'language' };
+  if (/philosophy|history|religion|psychology|social science|literary criticism/.test(c)) return { kind: 'humanities' };
   return null;
 }
 // 韓国人作家の名前（カタカナ表記「キム・ヨンス」など）
@@ -169,6 +181,7 @@ const looksKorean = name => hasHangul(name) || KR_NAME_RE.test(String(name || ''
 function classifyGenre(b, i13 = b.isbn) {
   const k = kindFromNdc(b.ndc) || kindFromCcode(b.ccode) || kindFromEnglish(b.cats);
   if (!k) return '';
+  if (k.kind === 'language' && /翻訳|通訳|translat|번역/i.test(b.title || '')) return '翻訳論';
   if (FIXED[k.kind]) return FIXED[k.kind];
   let region; // 0 日本, 1 海外, 2 韓国
   if (isKorean(i13 || '') || hasHangul(b.title)) region = 2;
@@ -464,10 +477,15 @@ function spineColor(b) {
   return { bg, fg: lum > 0.6 ? '#2b2118' : '#f6eee0' };
 }
 
+const searchCache = new WeakMap(); // 3000冊でも軽く検索できるよう正規化済み文字列をキャッシュ
 function matchBook(b, nq) {
   if (!nq) return true;
-  return [b.title, b.author, ...(b.coauthors || []), ...(b.translators || []), b.publisher, b.genre, b.isbn, b.note]
-    .some(v => norm(v).includes(nq));
+  let t = searchCache.get(b);
+  if (!t) {
+    t = [b.title, b.author, ...(b.coauthors || []), ...(b.translators || []), b.publisher, b.genre, b.isbn, b.note].map(norm).join('\u0001');
+    searchCache.set(b, t);
+  }
+  return t.includes(nq);
 }
 
 function sortedBooks(list) {
@@ -501,13 +519,16 @@ function renderShelf() {
     groups = [...m.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
   } else groups = [['', list]];
 
-  const per = +state.perRow || 0; // 0 = 画面幅で自動折り返し
-  const shelfHtml = arr => {
-    if (!per) return `<div class="shelf">${arr.map(spineHtml).join('')}</div>`;
-    const rows = [];
-    for (let i = 0; i < arr.length; i += per) rows.push(arr.slice(i, i + per));
-    return `<div class="shelf rows">${rows.map(r => `<div class="shelf-row">${r.map(spineHtml).join('')}</div>`).join('')}</div>`;
-  };
+  const per = +state.perRow || 0; // 0 = 大きめの背表紙で折り返し
+  let fitStyle = '';
+  if (per) {
+    // 画面幅に per 冊ぴったり収める（左右の枠・余白を除いた幅で計算）
+    const inner = Math.max(200, (area.clientWidth || window.innerWidth) - 64);
+    const w = inner / per;
+    const fs = Math.max(9, Math.min(14, Math.floor(w * 0.6)));
+    fitStyle = ` style="--per:${per};--fs:${fs}px"`;
+  }
+  const shelfHtml = arr => `<div class="shelf${per ? ' fit' : ''}"${fitStyle}>${arr.map(b => spineHtml(b, !!per)).join('')}</div>`;
   area.innerHTML = groups.map(([label, arr]) => `
     <section class="shelf-group">
       ${label ? `<h2 class="shelf-label">${esc(label)}（${arr.length}）</h2>` : ''}
@@ -515,9 +536,13 @@ function renderShelf() {
     </section>`).join('');
 }
 
-function spineHtml(b) {
+function spineHtml(b, fit = false) {
   const { bg, fg } = spineColor(b);
   const h = hash(b.id + b.title);
+  if (fit) {
+    const height = 112 + (h % 34);
+    return `<div class="slot"><button class="spine${state.q ? ' hit' : ''} noauthor" data-id="${esc(b.id)}" style="height:${height}px;background:${bg};color:${fg}" title="${esc(b.title)}" aria-label="${esc(b.title)}"><span class="t">${esc(b.title)}</span></button></div>`;
+  }
   const height = 148 + (h % 40);
   const len = [...b.title].length;
   const width = Math.min(50, Math.max(30, 26 + Math.min(len, 20) * 0.9 + (h >> 8) % 6));
@@ -1035,6 +1060,7 @@ $('#chips').addEventListener('click', e => {
 });
 $('#perRow').value = state.perRow;
 $('#perRow').onchange = e => { state.perRow = e.target.value; localSet('perRow', state.perRow); renderShelf(); };
+let resizeT; window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(renderShelf, 200); });
 $('#sort').value = state.sort;
 $('#sort').onchange = e => { state.sort = e.target.value; localSet('sort', state.sort); renderShelf(); };
 
@@ -1058,6 +1084,8 @@ async function openMenu(focusKeys) {
   $('#keyKakao').value = keys.kakao;
   $('#keyGoogle').value = keys.google;
   $('#keyResult').textContent = '';
+  $('#syncRepo').value = sync.repo; $('#syncToken').value = sync.token; $('#syncResult').textContent = '';
+  showLastSync();
   openDlg('#dlgMenu');
   if (focusKeys) { $('#keySection').open = true; setTimeout(() => $('#keySection').scrollIntoView({ block: 'start' }), 50); }
   let info = `登録数：${books.length}冊`;
@@ -1159,24 +1187,174 @@ $('#importInput').onchange = async e => {
     let n = 0;
     for (const b of list) {
       if (!b || typeof b.title !== 'string' || !b.title) continue;
-      const clean = {
-        id: String(b.id || uid()), title: b.title, author: String(b.author || ''),
-        coauthors: Array.isArray(b.coauthors) ? b.coauthors.map(String) : [], translators: Array.isArray(b.translators) ? b.translators.map(String) : [],
-        publisher: String(b.publisher || ''), year: String(b.year || ''), isbn: String(b.isbn || ''), genre: String(b.genre || ''), note: String(b.note || ''),
-        cover: /^https:\/\//.test(b.cover || '') ? b.cover : '', coverData: /^data:image\//.test(b.coverData || '') ? b.coverData : '',
-        createdAt: +b.createdAt || Date.now(), updatedAt: +b.updatedAt || Date.now(),
-      };
-      await DB.put(clean); n++;
+      await DB.put(cleanBook(b)); n++;
     }
     books = await DB.all();
     renderAll(); closeDlg('#dlgMenu'); toast(`${n}冊を復元しました`);
   } catch { toast('バックアップファイルを読み込めませんでした'); }
 };
 
+function cleanBook(b) {
+  return {
+    id: String(b.id || uid()), title: String(b.title), author: String(b.author || ''),
+    coauthors: Array.isArray(b.coauthors) ? b.coauthors.map(String) : [], translators: Array.isArray(b.translators) ? b.translators.map(String) : [],
+    publisher: String(b.publisher || ''), year: String(b.year || ''), isbn: String(b.isbn || ''), genre: String(b.genre || ''), note: String(b.note || ''),
+    cover: /^https:\/\//.test(b.cover || '') ? b.cover : '', coverData: /^data:image\//.test(b.coverData || '') ? b.coverData : '',
+    createdAt: +b.createdAt || Date.now(), updatedAt: +b.updatedAt || Date.now(),
+  };
+}
+
+/* ================= GitHubへの自動保存 ================= */
+// 本の一覧(books.json)と撮影した表紙(covers/<id>.jpg)を、非公開リポジトリに保存する
+const sync = {
+  get repo() { return (localGet('syncRepo') || '').trim().replace(/^https:\/\/github\.com\//, '').replace(/\/$/, ''); },
+  get token() { return (localGet('syncToken') || '').trim(); },
+  get on() { return !!(this.repo && this.token); },
+  timer: null, running: false, again: false, paused: false,
+};
+function ghUrl(path) { return `https://api.github.com/repos/${sync.repo}/contents/${path}`; }
+async function gh(path, opt = {}, accept = 'application/vnd.github+json') {
+  const r = await fetch(ghUrl(path), {
+    ...opt, cache: 'no-store',
+    headers: { Authorization: `Bearer ${sync.token}`, Accept: accept, 'X-GitHub-Api-Version': '2022-11-28', ...(opt.headers || {}) },
+  });
+  if (r.status === 404) return null;
+  if (!r.ok) {
+    const msg = r.status === 401 ? 'トークンが正しくありません' : r.status === 403 ? '書き込み権限がありません' : `GitHubエラー ${r.status}`;
+    throw Object.assign(new Error(msg), { status: r.status });
+  }
+  return r;
+}
+function utf8ToB64(str) {
+  const bytes = new TextEncoder().encode(str); let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function ghPut(path, b64, message) {
+  const cur = await gh(path);
+  const sha = cur ? (await cur.json()).sha : undefined;
+  await gh(path, { method: 'PUT', body: JSON.stringify({ message, content: b64, ...(sha ? { sha } : {}) }) });
+}
+const photoKey = b => `${b.id}:${b.coverData.length}:${hash(b.coverData.slice(-300))}`;
+function syncedPhotos() { try { return JSON.parse(localGet('syncedPhotos') || '{}'); } catch { return {}; } }
+
+function scheduleSync(delay = 8000) {
+  if (!sync.on || sync.paused) return;
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(runSync, delay);
+  setSyncStatus('⏳ 保存待ち…');
+}
+async function runSync() {
+  if (!sync.on) return;
+  if (sync.running) { sync.again = true; return; }
+  sync.running = true; sync.again = false;
+  setSyncStatus('☁️ GitHubに保存中…');
+  try {
+    const done = syncedPhotos();
+    for (const b of books.filter(x => x.coverData)) {
+      const k = photoKey(b);
+      if (done[b.id] === k) continue;
+      await ghPut(`covers/${b.id}.jpg`, b.coverData.split(',')[1], `表紙: ${b.title}`);
+      done[b.id] = k; localSet('syncedPhotos', JSON.stringify(done));
+    }
+    const data = { app: 'bookshelf', version: 2, savedAt: new Date().toISOString(),
+      books: books.map(b => { const { coverData, ...rest } = b; return { ...rest, hasPhoto: !!coverData }; }) };
+    await ghPut('books.json', utf8ToB64(JSON.stringify(data, null, 1)), `本棚を保存（${books.length}冊）`);
+    localSet('lastSync', String(Date.now()));
+    setSyncStatus(`✅ GitHubに保存済み（${new Date().toLocaleString('ja-JP')}・${books.length}冊）`);
+  } catch (e) {
+    setSyncStatus(`❌ 保存できませんでした：${e.message}。通信できる時に自動で再試行します`);
+    clearTimeout(sync.timer); sync.timer = setTimeout(runSync, 60000);
+  } finally {
+    sync.running = false;
+    if (sync.again) scheduleSync(2000);
+  }
+}
+function setSyncStatus(t) { const el = $('#syncStatus'); if (el) el.textContent = t; }
+function showLastSync() {
+  if (!sync.on) return setSyncStatus('未設定です');
+  const t = +localGet('lastSync');
+  setSyncStatus(t ? `✅ 最後に保存：${new Date(t).toLocaleString('ja-JP')}` : 'まだ保存されていません');
+}
+async function restoreFromGitHub() {
+  const out = $('#syncResult');
+  out.textContent = 'GitHubから読み込み中…';
+  const r = await gh('books.json', {}, 'application/vnd.github.raw+json');
+  if (!r) { out.textContent = 'GitHubにまだデータがありません'; return; }
+  const j = JSON.parse(await r.text());
+  const list = (j.books || []).filter(b => b && b.title);
+  const local = new Map(books.map(b => [b.id, b]));
+  const done = syncedPhotos();
+  sync.paused = true;
+  let n = 0;
+  try {
+    for (const [i, raw] of list.entries()) {
+      const mine = local.get(raw.id);
+      if (mine && (mine.updatedAt || 0) > (raw.updatedAt || 0)) continue; // 端末の方が新しければそのまま
+      const b = cleanBook(raw);
+      if (raw.hasPhoto) {
+        if (mine?.coverData) b.coverData = mine.coverData;
+        else {
+          out.textContent = `表紙写真を読み込み中… ${i + 1} / ${list.length}`;
+          const p = await gh(`covers/${raw.id}.jpg`, {}, 'application/vnd.github.raw+json').catch(() => null);
+          if (p) b.coverData = 'data:image/jpeg;base64,' + await blobToB64(await p.blob());
+        }
+        if (b.coverData) done[b.id] = photoKey(b);
+      }
+      await DB.put(b); n++;
+    }
+  } finally { sync.paused = false; }
+  localSet('syncedPhotos', JSON.stringify(done));
+  books = await DB.all(); renderAll();
+  out.textContent = `${n}冊を復元しました`;
+}
+function blobToB64(blob) {
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+}
+$('#btnSyncSave').onclick = async () => {
+  localSet('syncRepo', $('#syncRepo').value.trim());
+  localSet('syncToken', $('#syncToken').value.trim());
+  const out = $('#syncResult');
+  if (!sync.on) { out.textContent = 'リポジトリ名とトークンを入力してください'; return; }
+  out.textContent = '接続を確認中…';
+  try {
+    const r = await fetch(`https://api.github.com/repos/${sync.repo}`, { cache: 'no-store', headers: { Authorization: `Bearer ${sync.token}`, Accept: 'application/vnd.github+json' } });
+    if (r.status === 401) throw new Error('トークンが正しくありません');
+    if (r.status === 404) throw new Error('リポジトリが見つかりません（名前か、トークンの対象リポジトリを確認）');
+    if (!r.ok) throw new Error(`GitHubエラー ${r.status}`);
+    const info = await r.json();
+    if (!info.private) out.textContent = '⚠️ このリポジトリは公開(Public)です。蔵書が誰でも見られる状態になるので、Privateにしてください。';
+    else if (info.permissions && !info.permissions.push) throw new Error('書き込み権限がありません（トークンの Contents を Read and write に）');
+    else {
+      out.textContent = '✅ 接続できました。今の本棚を保存します…';
+      const remote = await gh('books.json');
+      if (remote && !books.length) out.textContent = '✅ 接続できました。GitHubに保存済みのデータがあります。「GitHubから復元」を押してください。';
+      else { await runSync(); out.textContent = '✅ 接続できました。これから自動で保存されます。'; }
+    }
+  } catch (e) { out.textContent = `❌ ${e.message}`; }
+};
+$('#btnSyncNow').onclick = () => { if (!sync.on) return toast('先にGitHubの設定をしてください'); runSync(); };
+$('#btnSyncRestore').onclick = async () => {
+  if (!sync.on) return toast('先にGitHubの設定をしてください');
+  if (!confirm('GitHubに保存されているデータを、この端末に読み込みます。\n（この端末の方が新しく編集した本はそのまま残します）')) return;
+  try { await restoreFromGitHub(); } catch (e) { $('#syncResult').textContent = `❌ ${e.message}`; }
+};
+// アプリを閉じる・切り替える時に、保存待ちがあればすぐ送る
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && sync.timer && !sync.running) { clearTimeout(sync.timer); runSync(); }
+});
+
 /* ================= boot ================= */
 (async function init() {
   try { books = await DB.all(); } catch { toast('データを読み込めませんでした（プライベートブラウズでは保存できません）', 6000); }
   renderAll();
   try { navigator.storage?.persist?.(); } catch { /* ignore */ }
+  if (sync.on && !books.length) {
+    try {
+      if (await gh('books.json') && confirm('この端末の本棚が空です。GitHubに保存されているデータから復元しますか？')) {
+        openMenu(false); await restoreFromGitHub();
+      }
+    } catch { /* オフラインなど */ }
+  }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

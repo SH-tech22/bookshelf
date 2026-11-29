@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>わたしの本棚</title>
+<meta name="theme-color" content="#3b2a1e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="本棚">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <h1>わたしの本棚</h1>
+    <span id="count" class="count"></span>
+    <button id="btnMenu" class="icon-btn" aria-label="設定">⋯</button>
+  </div>
+  <div class="search-wrap">
+    <input id="q" type="search" placeholder="書名・著者・翻訳者・出版社・ジャンルで検索" autocomplete="off" enterkeyhint="search">
+    <div id="suggest" class="suggest" hidden></div>
+  </div>
+  <div class="tools">
+    <div id="chips" class="chips"></div>
+    <select id="sort" aria-label="並び順">
+      <option value="new">新しい順</option>
+      <option value="title">タイトル順</option>
+      <option value="author">著者順</option>
+      <option value="genre">ジャンル別</option>
+    </select>
+  </div>
+</header>
+
+<main id="shelfArea"></main>
+
+<button id="fab" class="fab" aria-label="本を追加">＋</button>
+
+<!-- 追加メニュー -->
+<dialog id="dlgAdd" class="sheet">
+  <h2>本を追加・所持チェック</h2>
+  <button class="big" data-act="scan">📷 バーコードを読む<small>カメラでISBNを読み取り</small></button>
+  <button class="big" data-act="photo">🖼 写真からバーコードを読む<small>カメラが使えないときに</small></button>
+  <button class="big" data-act="isbn">⌨️ ISBNを入力<small>数字を打ち込んで検索</small></button>
+  <button class="big" data-act="title">🔎 タイトルで探して登録<small>バーコードのない古い本など</small></button>
+  <button class="big" data-act="manual">✍️ 手動で登録<small>ZINE・同人誌・ISBNのない本</small></button>
+  <button class="plain" data-act="close">閉じる</button>
+  <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
+</dialog>
+
+<!-- スキャナー -->
+<dialog id="dlgScan" class="full">
+  <div class="scan-box">
+    <video id="video" playsinline muted></video>
+    <div class="guide"><span></span></div>
+    <p class="scan-msg" id="scanMsg">「978」から始まるバーコードを枠に合わせてください</p>
+  </div>
+  <button class="plain light" id="btnScanClose">キャンセル</button>
+</dialog>
+
+<!-- ISBN入力 / タイトル検索 -->
+<dialog id="dlgInput" class="sheet">
+  <h2 id="inputTitle"></h2>
+  <form id="inputForm">
+    <input id="inputVal" autocomplete="off">
+    <div class="row">
+      <button type="button" class="plain" data-close>キャンセル</button>
+      <button type="submit" class="primary">検索</button>
+    </div>
+  </form>
+  <div id="candidates" class="candidates"></div>
+</dialog>
+
+<!-- 編集フォーム -->
+<dialog id="dlgEdit" class="sheet tall">
+  <div id="editNotice" class="notice" hidden></div>
+  <form id="editForm">
+    <div class="cover-edit">
+      <div id="editCover" class="cover-preview"></div>
+      <div class="cover-btns">
+        <label class="plain small-btn">📷 表紙を撮影<input id="coverInput" type="file" accept="image/*" capture="environment" hidden></label>
+        <button type="button" class="plain small-btn" id="btnCoverClear">表紙をはずす</button>
+      </div>
+    </div>
+    <label>タイトル<span class="req">必須</span><input name="title" required></label>
+    <label>著者<input name="author"></label>
+    <label>共著者<small>（複数はカンマ区切り）</small><input name="coauthors"></label>
+    <label>翻訳者<small>（複数はカンマ区切り）</small><input name="translators"></label>
+    <label>出版社<input name="publisher"></label>
+    <div class="two">
+      <label>発行年<input name="year" inputmode="numeric" maxlength="4"></label>
+      <label>ISBN<input name="isbn" inputmode="numeric"></label>
+    </div>
+    <label>ジャンル<input name="genre" list="genreList" autocomplete="off"></label>
+    <datalist id="genreList"></datalist>
+    <label>メモ<textarea name="note" rows="2" placeholder="置き場所、購入日など"></textarea></label>
+    <div class="row sticky">
+      <button type="button" class="plain" data-close>キャンセル</button>
+      <button type="submit" class="primary" id="btnSave">本棚に登録</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 詳細 -->
+<dialog id="dlgDetail" class="sheet tall">
+  <div id="detailBody"></div>
+  <div class="row">
+    <button class="plain danger" id="btnDelete">削除</button>
+    <button class="plain" id="btnEdit">編集</button>
+    <button class="primary" data-close>閉じる</button>
+  </div>
+</dialog>
+
+<!-- 設定 -->
+<dialog id="dlgMenu" class="sheet">
+  <h2>設定・バックアップ</h2>
+  <p class="hint">データはこの端末のブラウザ内に保存されています。機種変更やもしもの時のために、ときどきバックアップしてください。</p>
+  <button class="big" id="btnExport">⬇️ バックアップを保存<small>JSONファイル（表紙写真も含む）</small></button>
+  <label class="big">⬆️ バックアップから復元<small>同じ本は上書き、ほかは追加</small><input id="importInput" type="file" accept="application/json,.json" hidden></label>
+  <p class="hint" id="storageInfo"></p>
+  <button class="plain" data-close>閉じる</button>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

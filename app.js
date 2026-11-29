@@ -362,11 +362,12 @@ function coverCandidates(i13, found = []) {
   const amazon = loc => (i10 ? [`https://images-na.ssl-images-amazon.com/images/P/${i10}.${loc}.LZZZZZZZ.jpg`] : []);
   const ndl = [`https://ndlsearch.ndl.go.jp/thumbnail/${i13}.jpg`];
   const ol = [`https://covers.openlibrary.org/b/isbn/${i13}-L.jpg?default=false`];
+  const kyobo = [`https://contents.kyobobook.co.kr/sih/fit-in/458x0/pdt/${i13}.jpg`]; // 教保文庫（韓国）
   const list = isJapanese(i13)
     ? [...from('openbd'), ...ndl, ...amazon('09'), ...from('google'), ...ol]
     : isKorean(i13)
-      ? [...from('kakao'), ...from('google'), ...ol, ...amazon('01'), ...ndl]
-      : [...from('google'), ...amazon('01'), ...ol, ...from('kakao'), ...ndl, ...amazon('09')];
+      ? [...from('kakao'), ...kyobo, ...from('google'), ...ol, ...amazon('01'), ...ndl]
+      : [...from('google'), ...amazon('01'), ...ol, ...from('kakao'), ...kyobo, ...ndl, ...amazon('09')];
   return uniq(list);
 }
 // すべての候補を同時に確認し、優先度の高いものから採用

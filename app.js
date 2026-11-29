@@ -687,10 +687,15 @@ async function startScan() {
   closeDlg('#dlgAdd');
   openDlg('#dlgScan');
   $('#scanMsg').textContent = 'カメラを起動中…';
+  // iPhoneでは、ボタンを押した直後にカメラを要求しないと拒否されることがあるため、
+  // 読み取りライブラリの読み込みより先にカメラを起動する
+  const camPromise = navigator.mediaDevices?.getUserMedia
+    ? navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+    : Promise.reject(Object.assign(new Error('このブラウザはカメラに対応していません'), { name: 'NotSupportedError' }));
   try {
-    const decode = await makeDecoder();
-    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+    scanStream = await camPromise;
     const v = $('#video'); v.srcObject = scanStream; await v.play();
+    const decode = await makeDecoder();
     $('#scanMsg').textContent = '「978」から始まるバーコード（上の段）を枠に合わせてください';
     scanning = true;
     const cv = document.createElement('canvas'); const ctx = cv.getContext('2d', { willReadFrequently: true });
@@ -716,11 +721,35 @@ async function startScan() {
       await new Promise(r => setTimeout(r, 120));
     }
   } catch (err) {
+    camPromise.then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
     stopScan();
-    const msg = err.name === 'NotAllowedError' ? 'カメラの使用が許可されていません。ブラウザの設定で許可するか、「写真から読む」をお使いください。' : `カメラを起動できませんでした（${err.message}）`;
-    toast(msg, 5000);
+    showCamHelp(err);
   }
 }
+function showCamHelp(err) {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let html;
+  if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
+    html = ios
+      ? `<p>カメラの使用が許可されていません。次を確認してください。</p>
+        <ol>
+          <li>iPhoneの<b>「設定」アプリ → アプリ → Safari → カメラ</b> を「<b>確認</b>」か「<b>許可</b>」にする</li>
+          <li>Safariで開いている場合：アドレスバーの「<b>ぁあ</b>」（または <b>⋯</b>）→ <b>Webサイトの設定 → カメラ</b> を「許可」にする</li>
+          <li>「設定」→ <b>スクリーンタイム → コンテンツとプライバシーの制限</b> でカメラが制限されていないか確認する</li>
+          <li>設定を変えたら、このアプリを<b>完全に閉じて</b>（下から上にスワイプして消す）開き直す</li>
+        </ol>`
+      : `<p>カメラの使用が許可されていません。ブラウザのアドレスバー左のアイコン → サイトの設定 → カメラ を「許可」にして、ページを再読み込みしてください。</p>`;
+  } else if (err.name === 'NotFoundError' || err.name === 'OverconstrainedError') {
+    html = '<p>カメラが見つかりませんでした。</p>';
+  } else if (err.name === 'NotReadableError') {
+    html = '<p>カメラがほかのアプリで使われています。カメラを使っているアプリを閉じてから、もう一度お試しください。</p>';
+  } else {
+    html = `<p>カメラを起動できませんでした。</p><p class="hint">${esc(err.name || '')} ${esc(err.message || '')}</p>`;
+  }
+  $('#camHelpBody').innerHTML = html + '<p>カメラが使えなくても、下のボタンから<b>写真を撮ってバーコードを読む</b>ことができます。</p>';
+  openDlg('#dlgCamHelp');
+}
+$('#btnCamPhoto').onclick = () => { closeDlg('#dlgCamHelp'); $('#photoInput').click(); };
 function stopScan() {
   scanning = false;
   if (scanStream) scanStream.getTracks().forEach(t => t.stop());

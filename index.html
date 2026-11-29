@@ -49,7 +49,6 @@
   <button class="big" data-act="title">🔎 タイトルで探して登録<small>バーコードのない古い本など</small></button>
   <button class="big" data-act="manual">✍️ 手動で登録<small>ZINE・同人誌・ISBNのない本</small></button>
   <button class="plain" data-act="close">閉じる</button>
-  <input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
 </dialog>
 
 <!-- スキャナー -->
@@ -125,6 +124,17 @@
   <button class="plain" data-close>閉じる</button>
 </dialog>
 
+<!-- カメラが使えないとき -->
+<dialog id="dlgCamHelp" class="sheet">
+  <h2>カメラを使えませんでした</h2>
+  <div id="camHelpBody" class="cam-help"></div>
+  <div class="row">
+    <button class="plain" data-close>閉じる</button>
+    <button class="primary" id="btnCamPhoto">📷 写真から読む</button>
+  </div>
+</dialog>
+
+<input id="photoInput" type="file" accept="image/*" capture="environment" hidden>
 <div id="toast" class="toast" hidden></div>
 
 <script src="app.js"></script>

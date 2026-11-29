@@ -92,7 +92,7 @@ mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: in
   border-radius: 999px; padding: 4px 12px; font-size: 13px; cursor: pointer; white-space: nowrap;
 }
 .chip.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-#sort { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 4px 6px; font-size: 13px; }
+#sort, #perRow { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 4px 6px; font-size: 13px; }
 
 /* ---------- shelf ---------- */
 main { padding: 12px 0 0; }
@@ -265,3 +265,21 @@ dialog.full[open] {
 .keys summary { cursor: pointer; font-size: 15px; }
 .keys label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0; }
 .keys input { display: block; width: 100%; margin-top: 3px; padding: 9px 11px; font-size: 16px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+
+/* 1段の冊数を固定したとき：段ごとに横スクロール */
+.shelf.rows { display: block; padding: 0; background: var(--wall); }
+.shelf-row {
+  display: flex; flex-wrap: nowrap; align-items: flex-end;
+  height: var(--row); padding: 0 12px;
+  overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  background: linear-gradient(to bottom, transparent calc(var(--row) - 14px), var(--wood) calc(var(--row) - 14px), var(--wood) calc(var(--row) - 4px), var(--wood-dark) calc(var(--row) - 4px)) local;
+}
+.shelf-row::-webkit-scrollbar { display: none; }
+.shelf-row .slot { flex: none; }
+.shelf-row::after { content: ""; flex: none; width: 12px; }
+form select.genre-select { display: block; width: 100%; margin-top: 3px; padding: 9px 11px; font-size: 16px; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+.diag { white-space: pre-line; }
+.tools { flex-wrap: wrap; }
+.tools .chips { flex: 1 1 100%; }
+.tools select { margin-left: auto; }
+.tools select + select { margin-left: 0; }

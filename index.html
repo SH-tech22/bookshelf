@@ -27,6 +27,12 @@
   </div>
   <div class="tools">
     <div id="chips" class="chips"></div>
+    <select id="perRow" aria-label="1段の冊数">
+      <option value="0">折り返し</option>
+      <option value="10">1段10冊</option>
+      <option value="20">1段20冊</option>
+      <option value="30">1段30冊</option>
+    </select>
     <select id="sort" aria-label="並び順">
       <option value="new">新しい順</option>
       <option value="title">タイトル順</option>
@@ -95,8 +101,7 @@
       <label>発行年<input name="year" inputmode="numeric" maxlength="4"></label>
       <label>ISBN<input name="isbn" inputmode="numeric"></label>
     </div>
-    <label>ジャンル<input name="genre" list="genreList" autocomplete="off"></label>
-    <datalist id="genreList"></datalist>
+    <label>ジャンル<select name="genre" class="genre-select"></select></label>
     <label>メモ<textarea name="note" rows="2" placeholder="置き場所、購入日など"></textarea></label>
     <div class="row sticky">
       <button type="button" class="plain" data-close>キャンセル</button>
@@ -123,6 +128,10 @@
   <label class="big">⬆️ バックアップから復元<small>同じ本は上書き、ほかは追加</small><input id="importInput" type="file" accept="application/json,.json" hidden></label>
   <button class="big" id="btnCoverBatch">🖼 表紙がない本の表紙を探す<small>ISBNのある本だけ。冊数が多いと数分かかります</small></button>
   <p class="hint" id="coverBatchResult"></p>
+  <button class="big" id="btnRegenre">🏷 ジャンルを新しい分類で付け直す<small>未設定・古い分類の本だけ自動判定</small></button>
+  <p class="hint" id="regenreResult"></p>
+  <button class="big" id="btnDiag">🩺 データ取得元の診断<small>うまく取れないときの原因調べ</small></button>
+  <p class="hint diag" id="diagResult"></p>
   <p class="hint" id="storageInfo"></p>
   <details id="keySection" class="keys">
     <summary>🔑 外国の本の検索（APIキー）</summary>

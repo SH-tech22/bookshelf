@@ -5,10 +5,13 @@ const $ = (s, el = document) => el.querySelector(s);
 const ZXING_URL = 'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js';
 
 const GENRES = [
-  '文学・小説', 'エッセイ・ノンフィクション', '詩歌', '漫画', '絵本・児童書',
-  '人文・思想', '歴史・地理', '社会・経済', '自然科学', '技術・コンピュータ',
-  '芸術・デザイン', '写真集', '料理・暮らし', '語学', '旅行', '趣味・実用',
-  'ZINE・リトルプレス', '雑誌・ムック', 'その他',
+  '小説', '海外小説', '［韓国］小説',
+  '詩集', '海外詩集', '［韓国］詩集',
+  'エッセイ', '海外エッセイ', '［韓国］エッセイ',
+  'デザイン', '海外デザイン', '［韓国］デザイン',
+  '写真集', '画集', 'ファッション', 'ライフスタイル',
+  '雑誌', '［韓国］雑誌', '海外雑誌',
+  '映画論', 'マンガ', 'ZINE', '映画パンフレット',
 ];
 
 /* ================= storage (IndexedDB) ================= */
@@ -40,7 +43,7 @@ const DB = (() => {
 })();
 
 let books = [];
-const state = { q: '', genre: '', sort: localGet('sort') || 'new' };
+const state = { q: '', genre: '', sort: localGet('sort') || 'new', perRow: localGet('perRow') || '0' };
 
 function localGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function localSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
@@ -97,46 +100,83 @@ const keys = {
 function quotaError(r) { return Object.assign(new Error('quota'), { quota: true, status: r.status }); }
 
 /* ================= genre guessing ================= */
-function genreFromCcode(c) { // Cコード 4桁（例 0193）
-  if (!/^\d{4}$/.test(c)) return '';
-  const target = c[0], cat = c.slice(2);
-  if (target === '8' && cat !== '79') return '絵本・児童書';
-  const map = { '79': '漫画', '72': '写真集', '77': '料理・暮らし', '26': '旅行', '25': '歴史・地理', '92': '詩歌', '95': 'エッセイ・ノンフィクション', '98': 'エッセイ・ノンフィクション', '04': '技術・コンピュータ', '55': '技術・コンピュータ', '70': '芸術・デザイン', '71': '芸術・デザイン', '76': '芸術・デザイン', '75': '趣味・実用' };
+// 分類コード等から「種類」を判定し、国（日本／韓国／海外）と組み合わせてジャンル名にする
+const REGIONAL = {
+  novel: ['小説', '海外小説', '［韓国］小説'],
+  poetry: ['詩集', '海外詩集', '［韓国］詩集'],
+  essay: ['エッセイ', '海外エッセイ', '［韓国］エッセイ'],
+  design: ['デザイン', '海外デザイン', '［韓国］デザイン'],
+  magazine: ['雑誌', '海外雑誌', '［韓国］雑誌'],
+};
+const FIXED = { photo: '写真集', art: '画集', fashion: 'ファッション', lifestyle: 'ライフスタイル', film: '映画論', manga: 'マンガ' };
+
+// Cコード 4桁（例 0193）→ {kind, foreign}
+function kindFromCcode(c) {
+  if (!/^\d{4}$/.test(c || '')) return null;
+  const form = c[1], cat = c.slice(2);
+  if (cat === '79' || form === '9') return { kind: 'manga' };
+  const map = {
+    '93': { kind: 'novel' }, '97': { kind: 'novel', foreign: true },
+    '92': { kind: 'poetry' }, '95': { kind: 'essay' }, '98': { kind: 'essay', foreign: true },
+    '71': { kind: 'art' }, '72': { kind: 'photo' }, '74': { kind: 'film' }, '77': { kind: 'lifestyle' }, '70': { kind: 'design' },
+  };
   if (map[cat]) return map[cat];
-  return ({ '0': 'その他', '1': '人文・思想', '2': '歴史・地理', '3': '社会・経済', '4': '自然科学', '5': '技術・コンピュータ', '6': '趣味・実用', '7': '芸術・デザイン', '8': '語学', '9': '文学・小説' })[cat[0]] || '';
+  if (form === '4') return { kind: 'magazine' }; // ムック
+  return null;
 }
-function genreFromNdc(n) {
+// NDC（日本十進分類）→ {kind, foreign, korean}
+function kindFromNdc(n) {
   const s = String(n || '').replace(/[^\d.]/g, '');
-  if (!s) return '';
-  if (/^726\.1/.test(s)) return '漫画';
-  if (/^726\.6/.test(s)) return '絵本・児童書';
-  if (/^748/.test(s)) return '写真集';
-  if (/^59[1-9]/.test(s)) return '料理・暮らし';
-  if (/^29/.test(s)) return '旅行';
-  if (/^9\d1/.test(s)) return '詩歌';
-  if (/^9\d[45]/.test(s)) return 'エッセイ・ノンフィクション';
-  if (/^00[7]|^54[78]/.test(s)) return '技術・コンピュータ';
-  return ({ '0': 'その他', '1': '人文・思想', '2': '歴史・地理', '3': '社会・経済', '4': '自然科学', '5': '技術・コンピュータ', '6': '趣味・実用', '7': '芸術・デザイン', '8': '語学', '9': '文学・小説' })[s[0]] || '';
+  if (!s) return null;
+  if (/^726\.1/.test(s)) return { kind: 'manga' };
+  if (/^748/.test(s)) return { kind: 'photo' };
+  if (/^72[0-5]|^723/.test(s)) return { kind: 'art' };
+  if (/^727|^757/.test(s)) return { kind: 'design' };
+  if (/^593|^589\.2/.test(s)) return { kind: 'fashion' };
+  if (/^59/.test(s)) return { kind: 'lifestyle' };
+  if (/^778/.test(s)) return { kind: 'film' };
+  const lit = s.match(/^9(\d)(\d)(?:\.(\d))?/);
+  if (lit) {
+    const korean = lit[1] === '2' && lit[2] === '9' && lit[3] === '1'; // 929.1 朝鮮文学
+    const foreign = lit[1] !== '1';
+    const form = korean ? (s.match(/^929\.1(\d)/) || [])[1] : lit[2];
+    const kind = { '1': 'poetry', '3': 'novel', '4': 'essay', '5': 'essay' }[form];
+    if (kind) return { kind, foreign, korean };
+  }
+  return null;
 }
-function genreFromEnglish(cats) {
+function kindFromEnglish(cats) {
   const c = (cats || []).join(' ').toLowerCase();
-  if (!c) return '';
-  if (/comic|graphic novel|manga/.test(c)) return '漫画';
-  if (/juvenile|children|picture book/.test(c)) return '絵本・児童書';
-  if (/poetry/.test(c)) return '詩歌';
-  if (/fiction|novel/.test(c)) return '文学・小説';
-  if (/biography|essay|literary collections|true crime/.test(c)) return 'エッセイ・ノンフィクション';
-  if (/photograph/.test(c)) return '写真集';
-  if (/cook|house|home|garden/.test(c)) return '料理・暮らし';
-  if (/travel/.test(c)) return '旅行';
-  if (/history/.test(c)) return '歴史・地理';
-  if (/philosophy|religion|psychology/.test(c)) return '人文・思想';
-  if (/business|economic|social|political|law/.test(c)) return '社会・経済';
-  if (/science|mathematic|nature/.test(c)) return '自然科学';
-  if (/computer|technology|engineering/.test(c)) return '技術・コンピュータ';
-  if (/art|design|architecture|music/.test(c)) return '芸術・デザイン';
-  if (/language/.test(c)) return '語学';
-  return '';
+  if (!c) return null;
+  if (/comic|graphic novel|manga/.test(c)) return { kind: 'manga' };
+  if (/poetry/.test(c)) return { kind: 'poetry' };
+  if (/fiction|novel/.test(c)) return { kind: 'novel' };
+  if (/essay|literary collections|biography/.test(c)) return { kind: 'essay' };
+  if (/photograph/.test(c)) return { kind: 'photo' };
+  if (/performing arts|film|cinema|motion picture/.test(c)) return { kind: 'film' };
+  if (/fashion|costume/.test(c)) return { kind: 'fashion' };
+  if (/design|typograph|graphic arts/.test(c)) return { kind: 'design' };
+  if (/painting|drawing|\bart\b|art \//.test(c)) return { kind: 'art' };
+  if (/cook|house|home|garden|lifestyle|crafts/.test(c)) return { kind: 'lifestyle' };
+  if (/periodical|magazine/.test(c)) return { kind: 'magazine' };
+  return null;
+}
+// 韓国人作家の名前（カタカナ表記「キム・ヨンス」など）
+const KR_SURNAMES = 'キム|イ|パク|チェ|チョン|カン|チョ|ユン|チャン|イム|ハン|オ|ソ|シン|クォン|ファン|アン|ソン|ホン|ユ|コ|ムン|ヤン|ペ|ペク|ホ|ナム|シム|ノ|ハ|ク|クァク|チャ|チュ|ウ|ミン|リュ|ナ|チン|チ|オム|ピョン|ウォン|パン|ヨ|ソク|ソル|マ|ト|ワン|ヒョン|ヨム|ヨン|ユク|イン|キ|ピ|チュン|クム|オク|ミョン|テ|ピン';
+const KR_NAME_RE = new RegExp(`^(${KR_SURNAMES})[・･=＝ ]\\S`);
+const looksKorean = name => hasHangul(name) || KR_NAME_RE.test(String(name || '').trim());
+
+function classifyGenre(b, i13 = b.isbn) {
+  const k = kindFromNdc(b.ndc) || kindFromCcode(b.ccode) || kindFromEnglish(b.cats);
+  if (!k) return '';
+  if (FIXED[k.kind]) return FIXED[k.kind];
+  let region; // 0 日本, 1 海外, 2 韓国
+  if (isKorean(i13 || '') || hasHangul(b.title)) region = 2;
+  else if (i13 && !isJapanese(i13)) region = 1;
+  else if (k.korean) region = 2;
+  else if (k.foreign || (b.translators || []).length) region = looksKorean(b.author) ? 2 : 1;
+  else region = 0;
+  return REGIONAL[k.kind]?.[region] || '';
 }
 
 /* ================= contributors parsing ================= */
@@ -157,6 +197,16 @@ function assignPeople(list) {
   if (!author && co.length) author = co.shift();
   return { author, coauthors: uniq(co), translators: uniq(tr) };
 }
+// 役割が不明なデータ（Googleなど）で、日本の本の「外国人著者＋日本人名」は日本人名を翻訳者とみなす
+const isForeignName = n => /^[\u30a0-\u30ffA-Za-z\uac00-\ud7a3・･.\-=＝\s]+$/.test(n || '');
+const isJapaneseName = n => /^[\u4e00-\u9fff\u3040-\u309f々ヶ\s　]+$/.test(n || '') || /^[\u4e00-\u9fff々]+[\s　]?[\u3040-\u30ff\u4e00-\u9fff々]+$/.test(n || '');
+function guessTranslators(b) {
+  if (b.translators?.length || !isForeignName(b.author) || !b.coauthors?.length) return b;
+  const tr = b.coauthors.filter(isJapaneseName);
+  if (!tr.length) return b;
+  return { ...b, translators: tr, coauthors: b.coauthors.filter(n => !tr.includes(n)) };
+}
+
 // 「A 著 ; B, C 訳」形式（国立国会図書館）
 function parseNdlAuthor(str) {
   const out = []; let buf = [];
@@ -201,7 +251,7 @@ async function fromOpenBD(i13) {
     ...people,
     publisher: s.publisher || '',
     year: (String(s.pubdate || '').match(/\d{4}/) || [''])[0],
-    genre: genreFromCcode(ccode),
+    ccode,
     cover: s.cover || '', _src: 'openbd',
   };
 }
@@ -222,7 +272,7 @@ function ndlItemToBook(item) {
     ...people,
     publisher: g('dc:publisher')[0] || '',
     year: (issued.match(/\d{4}/) || [''])[0],
-    genre: genreFromNdc(ndcEl?.textContent),
+    ndc: ndcEl?.textContent || '',
     cover: i13 ? `https://ndlsearch.ndl.go.jp/thumbnail/${i13}.jpg` : '',
     _coverMaybe: true,
   };
@@ -251,7 +301,7 @@ function gbToBook(v) {
     author: authors[0] || '', coauthors: authors.slice(1), translators: [],
     publisher: vi.publisher || '',
     year: (String(vi.publishedDate || '').match(/\d{4}/) || [''])[0],
-    genre: genreFromEnglish(vi.categories),
+    cats: vi.categories || [],
     cover: img, _src: 'google',
   };
 }
@@ -285,7 +335,6 @@ function kakaoToBook(d) {
     author: authors[0] || '', coauthors: authors.slice(1), translators: (d.translators || []).filter(Boolean),
     publisher: d.publisher || '',
     year: (String(d.datetime || '').match(/\d{4}/) || [''])[0],
-    genre: '',
     cover: big || thumb, coverAlt: big ? thumb : '', _src: 'kakao',
   };
 }
@@ -317,7 +366,7 @@ async function fromOpenLibrary(i13) {
     author: authors[0] || '', coauthors: authors.slice(1), translators: [],
     publisher: d.publishers?.[0]?.name || '',
     year: (String(d.publish_date || '').match(/\d{4}/) || [''])[0],
-    genre: genreFromEnglish((d.subjects || []).map(s => s.name)),
+    cats: (d.subjects || []).map(s => s.name),
     cover: d.cover?.large || d.cover?.medium || '', _src: 'ol',
   };
 }
@@ -344,13 +393,20 @@ async function lookupIsbn(i13) {
   if (!found.length) {
     return { book: null, offline: rejected.length === results.length, quota: rejected.some(r => r.reason?.quota) };
   }
-  const b = { isbn: i13, title: '', author: '', coauthors: [], translators: [], publisher: '', year: '', genre: '', cover: '' };
+  let b = { isbn: i13, title: '', author: '', coauthors: [], translators: [], publisher: '', year: '', genre: '', cover: '', ndc: '', ccode: '', cats: [] };
+  // 役割（著・訳）がわかるデータ元を優先して人名を採用
+  const withRoles = found.filter(f => ['openbd', 'kakao'].includes(f._src) || f.ndc !== undefined);
+  const people = withRoles.find(f => f.author) || found.find(f => f.author);
+  if (people) Object.assign(b, { author: people.author, coauthors: people.coauthors || [], translators: people.translators || [] });
+  if (!b.translators.length) { const t = found.find(f => f.translators?.length); if (t) b.translators = t.translators; }
   for (const f of found) {
-    for (const k of ['title', 'author', 'publisher', 'year', 'genre']) if (!b[k] && f[k]) b[k] = f[k];
-    if (!b.coauthors.length && f.coauthors?.length) b.coauthors = f.coauthors;
-    if (!b.translators.length && f.translators?.length) b.translators = f.translators;
+    for (const k of ['title', 'publisher', 'year', 'ndc', 'ccode']) if (!b[k] && f[k]) b[k] = f[k];
+    if (!b.cats.length && f.cats?.length) b.cats = f.cats;
   }
+  if (isJapanese(i13) && people && !withRoles.includes(people)) b = guessTranslators(b);
+  b.genre = classifyGenre(b, i13);
   b.cover = await findCover(coverCandidates(i13, found));
+  delete b.ndc; delete b.ccode; delete b.cats;
   return { book: b };
 }
 
@@ -392,7 +448,8 @@ async function searchByTitle(q) {
     if (r.status !== 'fulfilled') continue;
     for (const b of r.value) {
       const key = b.isbn || norm(b.title + b.author);
-      if (seen.has(key)) continue; seen.add(key); out.push(b);
+      if (seen.has(key)) continue; seen.add(key);
+      out.push({ ...b, genre: classifyGenre(b, b.isbn) });
     }
   }
   return { items: out, failed: res.every(r => r.status === 'rejected') };
@@ -444,10 +501,17 @@ function renderShelf() {
     groups = [...m.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
   } else groups = [['', list]];
 
+  const per = +state.perRow || 0; // 0 = 画面幅で自動折り返し
+  const shelfHtml = arr => {
+    if (!per) return `<div class="shelf">${arr.map(spineHtml).join('')}</div>`;
+    const rows = [];
+    for (let i = 0; i < arr.length; i += per) rows.push(arr.slice(i, i + per));
+    return `<div class="shelf rows">${rows.map(r => `<div class="shelf-row">${r.map(spineHtml).join('')}</div>`).join('')}</div>`;
+  };
   area.innerHTML = groups.map(([label, arr]) => `
     <section class="shelf-group">
       ${label ? `<h2 class="shelf-label">${esc(label)}（${arr.length}）</h2>` : ''}
-      <div class="shelf">${arr.map(spineHtml).join('')}</div>
+      ${shelfHtml(arr)}
     </section>`).join('');
 }
 
@@ -469,7 +533,7 @@ function renderChips() {
   if (state.genre && !counts[state.genre]) state.genre = '';
   $('#chips').innerHTML = [`<button class="chip${!state.genre ? ' on' : ''}" data-genre="">すべて</button>`,
     ...gs.map(g => `<button class="chip${state.genre === g ? ' on' : ''}" data-genre="${esc(g)}">${esc(g)} ${counts[g]}</button>`)].join('');
-  $('#genreList').innerHTML = uniq([...GENRES, ...Object.keys(counts)]).map(g => `<option value="${esc(g)}">`).join('');
+
 }
 
 function renderAll() { renderChips(); renderShelf(); }
@@ -644,7 +708,10 @@ function openEditor(book, { mode = 'new', notice = '', warn = false } = {}) {
   f.publisher.value = book.publisher || '';
   f.year.value = book.year || '';
   f.isbn.value = book.isbn || '';
-  f.genre.value = book.genre || '';
+  const gsel = f.genre;
+  gsel.innerHTML = '<option value="">（未設定）</option>' + GENRES.map(g => `<option>${esc(g)}</option>`).join('')
+    + (book.genre && !GENRES.includes(book.genre) ? `<option value="${esc(book.genre)}">${esc(book.genre)}（旧ジャンル）</option>` : '');
+  gsel.value = book.genre || '';
   f.note.value = book.note || '';
   $('#btnSave').textContent = mode === 'edit' ? '保存' : '本棚に登録';
   const n = $('#editNotice');
@@ -695,7 +762,7 @@ $('#editForm').onsubmit = async e => {
     publisher: f.publisher.value.trim(),
     year: f.year.value.trim(),
     isbn: i13 || isbnRaw, // ISBNとして不正でも入力値は残す
-    genre: f.genre.value.trim(),
+    genre: f.genre.value,
     note: f.note.value.trim(),
     updatedAt: Date.now(),
   };
@@ -966,6 +1033,8 @@ $('#chips').addEventListener('click', e => {
   if (!c) return;
   state.genre = c.dataset.genre; renderAll();
 });
+$('#perRow').value = state.perRow;
+$('#perRow').onchange = e => { state.perRow = e.target.value; localSet('perRow', state.perRow); renderShelf(); };
 $('#sort').value = state.sort;
 $('#sort').onchange = e => { state.sort = e.target.value; localSet('sort', state.sort); renderShelf(); };
 
@@ -1013,6 +1082,47 @@ $('#btnCoverBatch').onclick = async () => {
   btn.disabled = false;
   out.textContent = `完了：${targets.length}冊中 ${ok}冊の表紙が見つかりました` + (ok < targets.length ? '。残りは「編集」→「表紙を撮影」で撮れます' : '');
   renderAll();
+};
+$('#btnRegenre').onclick = async () => {
+  const targets = books.filter(b => !GENRES.includes(b.genre || ''));
+  const out = $('#regenreResult'), btn = $('#btnRegenre');
+  if (!targets.length) { out.textContent = 'すべての本が新しいジャンルになっています'; return; }
+  if (!confirm(`ジャンルが未設定か古い分類の本 ${targets.length}冊 を、新しいジャンルで自動判定します。\n（判定できなかった本は「未設定」になります）`)) return;
+  btn.disabled = true;
+  let ok = 0;
+  for (const [i, b] of targets.entries()) {
+    out.textContent = `判定中… ${i + 1} / ${targets.length}`;
+    let g = '';
+    const i13 = toIsbn13(b.isbn);
+    if (i13) { try { g = (await lookupIsbn(i13)).book?.genre || ''; } catch { /* skip */ } }
+    if (!g && /zine|リトルプレス/i.test(b.genre || '')) g = 'ZINE';
+    if (!g && /漫画|マンガ|コミック/.test(b.genre || '')) g = 'マンガ';
+    if (!g && /写真/.test(b.genre || '')) g = '写真集';
+    if (g) ok++;
+    b.genre = g; b.updatedAt = Date.now(); await DB.put(b);
+  }
+  btn.disabled = false;
+  out.textContent = `完了：${targets.length}冊中 ${ok}冊を自動で分類しました。残りは「編集」から選んでください`;
+  renderAll();
+};
+$('#btnDiag').onclick = async () => {
+  const out = $('#diagResult'), btn = $('#btnDiag');
+  btn.disabled = true; out.textContent = '確認中…';
+  const tests = [
+    ['openBD', () => fromOpenBD('9784003275115')], ['国会図書館', () => fromNDL('9784003275115')],
+    ['Google', () => fromGoogle('9784003275115')], ['Kakao', () => (keys.kakao ? fromKakao('9788936434120') : Promise.resolve('nokey'))],
+    ['OpenLibrary', () => fromOpenLibrary('9780141439518')],
+  ];
+  const res = await Promise.allSettled(tests.map(([, f]) => f()));
+  out.textContent = tests.map(([n], i) => {
+    const r = res[i];
+    if (r.status === 'rejected') return `❌ ${n}（${r.reason?.message || 'エラー'}）`;
+    if (r.value === 'nokey') return `− ${n}（キー未設定）`;
+    if (!r.value) return `⚠️ ${n}（結果なし）`;
+    const v = r.value;
+    return `✅ ${n}：${v.author || '-'}／訳:${(v.translators || []).join('、') || '-'}`;
+  }).join('\n');
+  btn.disabled = false;
 };
 $('#btnKeySave').onclick = async () => {
   localSet('kakaoKey', $('#keyKakao').value.trim());

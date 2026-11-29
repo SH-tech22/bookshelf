@@ -82,6 +82,7 @@
       <div id="editCover" class="cover-preview"></div>
       <div class="cover-btns">
         <label class="plain small-btn">📷 表紙を撮影<input id="coverInput" type="file" accept="image/*" capture="environment" hidden></label>
+        <button type="button" class="plain small-btn" id="btnCoverFind">🔎 表紙を探す</button>
         <button type="button" class="plain small-btn" id="btnCoverClear">表紙をはずす</button>
       </div>
     </div>
@@ -120,6 +121,8 @@
   <p class="hint">データはこの端末のブラウザ内に保存されています。機種変更やもしもの時のために、ときどきバックアップしてください。</p>
   <button class="big" id="btnExport">⬇️ バックアップを保存<small>JSONファイル（表紙写真も含む）</small></button>
   <label class="big">⬆️ バックアップから復元<small>同じ本は上書き、ほかは追加</small><input id="importInput" type="file" accept="application/json,.json" hidden></label>
+  <button class="big" id="btnCoverBatch">🖼 表紙がない本の表紙を探す<small>ISBNのある本だけ。冊数が多いと数分かかります</small></button>
+  <p class="hint" id="coverBatchResult"></p>
   <p class="hint" id="storageInfo"></p>
   <details id="keySection" class="keys">
     <summary>🔑 外国の本の検索（APIキー）</summary>

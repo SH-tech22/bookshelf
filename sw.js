@@ -1,5 +1,5 @@
 // オフラインでも本棚を開けるようにするService Worker
-const APP = 'app-v3';
+const APP = 'app-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-180.png',
   'https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js'];
 
@@ -17,11 +17,9 @@ self.addEventListener('fetch', e => {
   // 書影：キャッシュ優先（外出先・圏外でも表示）
   if (req.destination === 'image' && url.origin !== location.origin) {
     e.respondWith(caches.open('covers-v1').then(async c => {
+      // 登録時に保存した表紙だけを返す（確認用の読み込みは保存しない）
       const hit = await c.match(req.url);
-      if (hit) return hit;
-      const res = await fetch(req);
-      c.put(req.url, res.clone()).catch(() => {});
-      return res;
+      return hit || fetch(req);
     }));
     return;
   }

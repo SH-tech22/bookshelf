@@ -80,6 +80,13 @@ function toIsbn13(raw) {
 }
 const isJapanese = i13 => /^9784/.test(i13);
 const isKorean = i13 => /^97889|^97911/.test(i13);
+function isbn10(i13) {
+  if (!/^978\d{10}$/.test(i13 || '')) return '';
+  const b = i13.slice(3, 12);
+  const sum = [...b].reduce((a, d, i) => a + +d * (10 - i), 0);
+  const c = (11 - sum % 11) % 11;
+  return b + (c === 10 ? 'X' : c);
+}
 const hasHangul = s => /[\uac00-\ud7a3]/.test(s);
 
 // APIキー（この端末の中だけに保存。GitHubには載らない）
@@ -195,7 +202,7 @@ async function fromOpenBD(i13) {
     publisher: s.publisher || '',
     year: (String(s.pubdate || '').match(/\d{4}/) || [''])[0],
     genre: genreFromCcode(ccode),
-    cover: s.cover || '',
+    cover: s.cover || '', _src: 'openbd',
   };
 }
 
@@ -245,7 +252,7 @@ function gbToBook(v) {
     publisher: vi.publisher || '',
     year: (String(vi.publishedDate || '').match(/\d{4}/) || [''])[0],
     genre: genreFromEnglish(vi.categories),
-    cover: img,
+    cover: img, _src: 'google',
   };
 }
 async function googleFetch(params) {
@@ -279,7 +286,7 @@ function kakaoToBook(d) {
     publisher: d.publisher || '',
     year: (String(d.datetime || '').match(/\d{4}/) || [''])[0],
     genre: '',
-    cover: big || thumb, coverAlt: big ? thumb : '',
+    cover: big || thumb, coverAlt: big ? thumb : '', _src: 'kakao',
   };
 }
 async function kakaoFetch(params) {
@@ -311,12 +318,12 @@ async function fromOpenLibrary(i13) {
     publisher: d.publishers?.[0]?.name || '',
     year: (String(d.publish_date || '').match(/\d{4}/) || [''])[0],
     genre: genreFromEnglish((d.subjects || []).map(s => s.name)),
-    cover: d.cover?.large || d.cover?.medium || '',
+    cover: d.cover?.large || d.cover?.medium || '', _src: 'ol',
   };
 }
 
-// 画像URLが実在するか（NDLの書影は無い場合がある）
-function imageOk(url, ms = 6000) {
+// 画像URLが実在するか（無い場合は 404 や 1px の画像が返る）
+function imageOk(url, ms = 9000) {
   return new Promise(res => {
     if (!url) return res(false);
     const img = new Image(); const t = setTimeout(() => res(false), ms);
@@ -343,14 +350,37 @@ async function lookupIsbn(i13) {
     if (!b.coauthors.length && f.coauthors?.length) b.coauthors = f.coauthors;
     if (!b.translators.length && f.translators?.length) b.translators = f.translators;
   }
-  // 書影：確実なものから順に試す
-  const covers = uniq([
-    ...found.filter(f => f.cover && !f._coverMaybe).flatMap(f => [f.cover, f.coverAlt]),
-    `https://ndlsearch.ndl.go.jp/thumbnail/${i13}.jpg`,
-    `https://covers.openlibrary.org/b/isbn/${i13}-L.jpg?default=false`,
-  ]);
-  for (const c of covers) if (await imageOk(c)) { b.cover = c; break; }
+  b.cover = await findCover(coverCandidates(i13, found));
   return { book: b };
+}
+
+/* ---------- 書影さがし ---------- */
+// 候補を優先度順に並べる（日本の本は出版社提供 → 国会図書館 → Amazon → Google の順）
+function coverCandidates(i13, found = []) {
+  const from = src => found.filter(f => f && f._src === src && f.cover).flatMap(f => [f.cover, f.coverAlt]);
+  const i10 = isbn10(i13);
+  const amazon = loc => (i10 ? [`https://images-na.ssl-images-amazon.com/images/P/${i10}.${loc}.LZZZZZZZ.jpg`] : []);
+  const ndl = [`https://ndlsearch.ndl.go.jp/thumbnail/${i13}.jpg`];
+  const ol = [`https://covers.openlibrary.org/b/isbn/${i13}-L.jpg?default=false`];
+  const list = isJapanese(i13)
+    ? [...from('openbd'), ...ndl, ...amazon('09'), ...from('google'), ...ol]
+    : isKorean(i13)
+      ? [...from('kakao'), ...from('google'), ...ol, ...amazon('01'), ...ndl]
+      : [...from('google'), ...amazon('01'), ...ol, ...from('kakao'), ...ndl, ...amazon('09')];
+  return uniq(list);
+}
+// すべての候補を同時に確認し、優先度の高いものから採用
+async function findCover(list) {
+  const checks = list.map(u => imageOk(u));
+  for (let i = 0; i < list.length; i++) if (await checks[i]) return list[i];
+  return '';
+}
+// 登録済みの本の表紙を探し直す（APIは表紙を持っていそうなものだけ問い合わせる）
+async function refetchCover(i13) {
+  const srcs = isJapanese(i13) ? [fromOpenBD, fromGoogle] : isKorean(i13) ? [fromKakao, fromGoogle] : [fromGoogle, fromOpenLibrary];
+  const res = await Promise.allSettled(srcs.map(f => f(i13)));
+  const found = res.map(r => (r.status === 'fulfilled' ? r.value : null)).filter(Boolean);
+  return findCover(coverCandidates(i13, found));
 }
 
 async function searchByTitle(q) {
@@ -634,6 +664,16 @@ $('#coverInput').onchange = async e => {
   catch (err) { toast(err.message); }
 };
 $('#btnCoverClear').onclick = () => { editing.book.coverData = ''; editing.book.cover = ''; renderEditCover(); };
+$('#btnCoverFind').onclick = async () => {
+  const i13 = toIsbn13($('#editForm').isbn.value);
+  if (!i13) return toast('表紙を探すにはISBNが必要です');
+  const btn = $('#btnCoverFind'); btn.disabled = true; btn.textContent = '探しています…';
+  try {
+    const url = await refetchCover(i13);
+    if (url) { editing.book.cover = url; editing.book.coverData = ''; renderEditCover(); toast('表紙が見つかりました'); }
+    else toast('表紙が見つかりませんでした。「表紙を撮影」で撮ることができます', 4000);
+  } finally { btn.disabled = false; btn.textContent = '🔎 表紙を探す'; }
+};
 $('#editNotice').addEventListener('click', e => {
   if (e.target.closest('[data-open-keys]')) { closeDlg('#dlgEdit'); openMenu(true); return; }
   const btn = e.target.closest('[data-show]');
@@ -956,6 +996,23 @@ async function openMenu(focusKeys) {
   } catch { /* ignore */ }
   $('#storageInfo').textContent = info;
 }
+$('#btnCoverBatch').onclick = async () => {
+  const targets = books.filter(b => !b.cover && !b.coverData && toIsbn13(b.isbn));
+  const out = $('#coverBatchResult'), btn = $('#btnCoverBatch');
+  if (!targets.length) { out.textContent = '表紙がなくてISBNのある本はありません'; return; }
+  btn.disabled = true;
+  let ok = 0;
+  for (const [i, b] of targets.entries()) {
+    out.textContent = `探しています… ${i + 1} / ${targets.length}（見つかった：${ok}冊）`;
+    try {
+      const url = await refetchCover(toIsbn13(b.isbn));
+      if (url) { b.cover = url; b.updatedAt = Date.now(); await DB.put(b); cacheCover(url); ok++; }
+    } catch { /* 次の本へ */ }
+  }
+  btn.disabled = false;
+  out.textContent = `完了：${targets.length}冊中 ${ok}冊の表紙が見つかりました` + (ok < targets.length ? '。残りは「編集」→「表紙を撮影」で撮れます' : '');
+  renderAll();
+};
 $('#btnKeySave').onclick = async () => {
   localSet('kakaoKey', $('#keyKakao').value.trim());
   localSet('googleKey', $('#keyGoogle').value.trim());
